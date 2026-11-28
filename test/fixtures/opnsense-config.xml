@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- Root comment with backup_password=RootCommentSecret1 and IP 203.0.113.42 -->
+<opnsense>
+  <system>
+    <!-- Nested comment: admin@example.com https://ops:CommentPass99@fw.example.com/api?token=CommentTok88 -->
+    <ssh><passwordauth>1</passwordauth></ssh>
+    <user>
+      <name>admin</name>
+      <password name="root_hash">$2y$10$abcdefghijklmnopqrstuv1234567890123456789012345678901</password>
+      <otp_seed>JBSWY3DPEHPK3PXP</otp_seed>
+      <apikeys><item><key>apiKey123456</key><secret>apiSecret987654</secret></item></apikeys>
+    </user>
+  </system>
+  <unboundplus><advanced><prefetchkey>1</prefetchkey></advanced></unboundplus>
+  <cert><prv><![CDATA[LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t]]></prv></cert>
+  <OPNsense>
+    <tailscale><preAuthKey>tskey-auth-k1234567890abcdef</preAuthKey></tailscale>
+    <geoip><url>https://123456:MaxMindFakePass@download.maxmind.com/app/geoip_download?license_key=MAXMIND999</url></geoip>
+    <custom><item name="smtp_pass">SmtpSecretPass!</item></custom>
+    <wan_ipv6>2001:db8:85a3::1</wan_ipv6>
+    <lan_ipv6>fe80::1</lan_ipv6>
+  </OPNsense>
+</opnsense>

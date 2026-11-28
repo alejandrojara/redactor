@@ -1,0 +1,17 @@
+POST /api/v1/sync?api_key=relQuerySecret123&page=2 HTTP/1.1
+Host: homelab.example.com
+User-Agent: curl/8.5.0
+Authorization: Basic YTpibA==
+Proxy-Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789
+X-API-Key: headerApiKey7788
+X-CSRF-Token: csrfVal990011
+Cookie: session_id=cookieSecretAAA; prefs=dark; Path=/; HttpOnly; Secure
+Set-Cookie: sid=setCookieSecretBBB; Max-Age=3600; SameSite=Strict; HttpOnly
+X-Forwarded-For: 203.0.113.55
+Content-Type: application/json
+
+{
+  "service": "sync-agent",
+  "webhook_secret": "bodyWebhookSecret44",
+  "retries": 3
+}

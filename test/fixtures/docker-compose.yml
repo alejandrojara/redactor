@@ -1,0 +1,42 @@
+services:
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    ports:
+      - 8081:8081/tcp
+    environment:
+      - VPN_SERVICE_PROVIDER=windscribe
+      - WIREGUARD_PRIVATE_KEY=aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdefg=
+      - WIREGUARD_PRIVATE_KEY_SECRETFILE=/run/secrets/wg_private_key
+      - FILE__PASSWORD=/run/secrets/my_db_pass
+      - ALREADY_SAFE=${MY_ENV_SECRET}
+      # - PASSWORD=CommentedSecret2026
+      ### token: 1a2b3c4d5e6f708192a3b4c5d6e7f809
+  app:
+    image: ghcr.io/example/app:latest
+    environment:
+      POSTGRES_PASSWORD: "SuperSecretPassword!2026" # note with "quotes"
+      DB_URL: "postgres://user:SuperSecretPassword!2026@192.168.1.101:5432/app"
+      ENABLE_AUTH: true
+      AUTH_MODE: "local"
+      APP_CONFIG: '{"client_secret":"yamlEmbeddedSecret42","debug":false}'
+      INLINE_FLOW: { DB_PASS: "flowSecret999", PORT: 5432, API_KEY: flowBareSecret88 } # flow comment
+      TLS_BUNDLE: |
+        -----BEGIN RSA PRIVATE KEY-----
+        MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7M
+        FakePemBodyLine2ForUnitTestsOnlyDoNotUseInProd==
+        -----END RSA PRIVATE KEY-----
+      MASTER_SECRET: |
+        multilineSecretValueLine1
+        multilineSecretValueLine2
+      BACKUP_SECRET: |
+        multilineSecretValueLine1
+        multilineSecretValueLine2
+    labels:
+      - "traefik.http.middlewares.auth.basicauth.users=admin:$$2y$$10$$abcdefghijklmnopqrstuv1234567890123456789012345678901"
+    command:
+      - --password="secret with spaces"
+      - --token
+      - nextLineSecret123
+  worker:
+    image: ghcr.io/example/worker:latest
+    command: ["--api-key", "flowSeqSecret777", "--port=8080"]

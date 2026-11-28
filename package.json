@@ -1,0 +1,31 @@
+{
+  "name": "homelab-redactor",
+  "version": "4.0.0",
+  "description": "100% offline, zero-dependency, auditable secret redactor for homelab configs (Docker Compose, Cosmos Cloud JSON, .env, OPNsense XML, HTTP traces).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build:singlefile": "node scripts/build-singlefile.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
+    "build": "npm run build:singlefile && npm run build:pages",
+    "check": "npm run build && npm test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alejandrojara/redactor.git"
+  },
+  "keywords": [
+    "redactor",
+    "homelab",
+    "docker-compose",
+    "opnsense",
+    "secrets",
+    "sanitization",
+    "offline",
+    "privacy"
+  ]
+}
