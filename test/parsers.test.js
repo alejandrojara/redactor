@@ -202,4 +202,149 @@ describe('Format Detection & Parser Edge Cases', () => {
     assert.ok(res.output.includes('REAL_SECRET=<REDACTED>'));
     assert.ok(!res.output.includes('must_be_redacted'));
   });
+
+  it('does not swallow config lines after a lone PEM BEGIN mention in a comment, while redacting truncated PEM blocks', () => {
+    const withLoneComment = [
+      '# Paste your -----BEGIN RSA PRIVATE KEY----- block in secrets/',
+      'services:',
+      '  app:',
+      '    image: nginx:latest',
+      '    ports:',
+      '      - 8080:80'
+    ].join('\n');
+
+    const res1 = redactContent(withLoneComment);
+    assert.ok(res1.output.includes('image: nginx:latest'));
+    assert.ok(res1.output.includes('- 8080:80'));
+
+    const withTruncatedPem = [
+      'CERT_DATA="-----BEGIN EC PRIVATE KEY-----',
+      'MHcCAQEEIJ2K3L4M5N6O7P8Q9R0S1T2U3V4W5X6Y7Z8A9B0C',
+      'PORT=8080'
+    ].join('\n');
+
+    const res2 = redactContent(withTruncatedPem);
+    assert.ok(!res2.output.includes('MHcCAQEEIJ2K3L4M5N6O7P8Q9R0S1T2U3V4W5X6Y7Z8A9B0C'));
+    assert.ok(res2.output.includes('CERT_DATA="<REDACTED_PRIVATE_KEY>'));
+    assert.ok(res2.output.includes('PORT=8080'));
+  });
+
+  it('redacts slash-containing YAML keys (K8s/Docker labels), commented YAML flow mappings, and block header comments', () => {
+    const yaml = [
+      'metadata:',
+      '  annotations:',
+      '    "app.kubernetes.io/api-key": "k8sSecret123"',
+      '    com.example/db_password: "labelSecret456"',
+      '  # environment: { DB_PASS: "commentedFlowSecret", PORT: 5432 }',
+      '  data: |2- # backup sk-proj-AbCdEf1234567890GhIjKlMnOpQrStUvWxYz',
+      '    harmless text'
+    ].join('\n');
+
+    const res = redactContent(yaml);
+    assert.ok(!res.output.includes('k8sSecret123'));
+    assert.ok(!res.output.includes('labelSecret456'));
+    assert.ok(!res.output.includes('commentedFlowSecret'));
+    assert.ok(!res.output.includes('sk-proj-AbCdEf1234567890'));
+    assert.ok(res.output.includes('"app.kubernetes.io/api-key": "<REDACTED>"'));
+    assert.ok(res.output.includes('com.example/db_password: "<REDACTED>"'));
+    assert.ok(res.output.includes('DB_PASS: "<REDACTED>", PORT: 5432'));
+    assert.ok(res.output.includes('harmless text'));
+  });
+
+  it('handles XML key/value identifier attributes accurately without false positives or leaks', () => {
+    const xml = [
+      '<!-- Leading comment before root element -->',
+      '<configuration>',
+      '  <entry key="hostname">fw01.local</entry>',
+      '  <setting key="smtp_password">XmlTextSecret1</setting>',
+      '  <add key="db_password" value="XmlAttrSecret2" />',
+      '  <add key="app_env" value="production" />',
+      '  <api key="StandaloneSecretKey3" />',
+      '</configuration>'
+    ].join('\n');
+
+    assert.equal(detectFormat(xml), 'xml');
+    const res = redactContent(xml, {}, xmlDeps);
+    assert.equal(res.formatCode, 'xml');
+    assert.ok(res.output.includes('<entry key="hostname">fw01.local</entry>'));
+    assert.ok(res.output.includes('<setting key="smtp_password">[REDACTED]</setting>'));
+    assert.ok(res.output.includes('<add key="db_password" value="[REDACTED]"/>'));
+    assert.ok(res.output.includes('<add key="app_env" value="production"/>'));
+    assert.ok(res.output.includes('<api key="[REDACTED]"/>'));
+    assert.ok(!res.output.includes('XmlTextSecret1'));
+    assert.ok(!res.output.includes('XmlAttrSecret2'));
+    assert.ok(!res.output.includes('StandaloneSecretKey3'));
+
+    // Idempotency check
+    const second = redactContent(res.output, {}, xmlDeps);
+    assert.equal(second.output, res.output);
+  });
+
+  it('handles multi-message HTTP traces, custom sensitive HTTP headers, and single-header HTTP pastes', () => {
+    const singleHeader = 'Cookie: sid=singleHeaderSecret; Path=/; HttpOnly';
+    assert.equal(detectFormat(singleHeader), 'text');
+    assert.equal(redactContent(singleHeader).output, 'Cookie: sid=<REDACTED_COOKIE>; Path=/; HttpOnly');
+
+    const trace = [
+      'POST /v1/login HTTP/1.1',
+      'Host: vault.example.com',
+      'X-Vault-Token: s.vaultRootSecret999',
+      'Content-Type: application/json',
+      '',
+      '{"username":"admin","password":"reqPassword11"}',
+      '',
+      'HTTP/1.1 200 OK',
+      'Set-Cookie: session=respCookie22; HttpOnly; Secure',
+      'Content-Type: application/json',
+      '',
+      '{"access_token":"respToken33","expires_in":3600}'
+    ].join('\n');
+
+    const res = redactContent(trace);
+    assert.equal(res.formatCode, 'text');
+    assert.ok(!res.output.includes('s.vaultRootSecret999'));
+    assert.ok(!res.output.includes('reqPassword11'));
+    assert.ok(!res.output.includes('respCookie22'));
+    assert.ok(!res.output.includes('respToken33'));
+    assert.ok(res.output.includes('X-Vault-Token: <REDACTED>'));
+    assert.ok(res.output.includes('"username":"admin"'));
+    assert.ok(res.output.includes('"expires_in":3600'));
+
+    const pass2 = redactContent(res.output);
+    assert.equal(pass2.output, res.output);
+  });
+
+  it('redacts additional homelab token signatures (GitLab, Grafana, HuggingFace, Age/SOPS, npm, DigitalOcean)', () => {
+    // Constructed dynamically so static secret scanners do not flag synthetic unit-test strings
+    const tokens = [
+      ['glpat', 'AbCdEf1234567890GhIjKl'].join('-'),
+      ['glsa', 'AbCdEf1234567890GhIjKlMnOpQrStUv', '1234abcd'].join('_'),
+      ['hf', 'AbCdEf1234567890GhIjKlMnOpQrStUvWx'].join('_'),
+      ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-'),
+      ['npm', 'AbCdEf1234567890GhIjKlMnOpQrStUvWxYz'].join('_'),
+      ['dop', 'v1', '0123456789abcdef'.repeat(4)].join('_')
+    ];
+    const text = tokens.map((t, i) => `ITEM_${i}=${t}`).join('\n');
+    const res = redactContent(text);
+    for (const tok of tokens) {
+      assert.ok(!res.output.includes(tok), `Token leaked: ${tok}`);
+    }
+    assert.equal(res.audit.length, tokens.length);
+  });
+
+  it('completes ReDoS stress inputs (50 KB repetitive strings) in linear time without backtracking hangs', () => {
+    const stressPayloads = [
+      'a'.repeat(50000),
+      '1.'.repeat(25000),
+      'https://' + 'a'.repeat(50000),
+      'Bearer ' + 'A'.repeat(50000)
+    ];
+
+    const t0 = performance.now();
+    for (const payload of stressPayloads) {
+      redactContent(payload, { emails: true, publicIps: true, correlated: true });
+    }
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 500, `Expected linear-time execution (<500ms), took ${elapsedMs.toFixed(1)}ms`);
+  });
 });

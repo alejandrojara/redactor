@@ -5,6 +5,8 @@
  *   - Layer 1: Key-name classification (sensitive keys, safe exclusions, secret file paths)
  *   - Layer 2: Value signatures & inline context (URLs, HTTP headers, cookies, CLI flags, tokens, PEM, hashes)
  *   - Layer 3: Non-destructive entropy & hex candidate heuristics
+ *
+ * All regular expressions are designed to avoid catastrophic backtracking (ReDoS) on large inputs.
  */
 
 export const PLACEHOLDER_RULES = Object.freeze({
@@ -61,9 +63,9 @@ export const QUERY_PARAM_RULES = Object.freeze({
 });
 
 export const PEM_RULES = Object.freeze({
-  beginLine: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/,
-  endLine: /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/,
-  inlineBlock: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g
+  beginLine: /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----/,
+  endLine: /-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----/,
+  inlineBlock: /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----/g
 });
 
 export const VALUE_SIGNATURE_RULES = Object.freeze([
@@ -73,9 +75,21 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'PRIVATE_KEY',
     layer: 2,
     priority: 10,
+    quickCheck: 'PRIVATE KEY',
     pattern: PEM_RULES.inlineBlock,
     description: 'Matches PEM and PGP private key blocks without matching public certificates or public keys.',
     falsePositives: ['-----BEGIN CERTIFICATE-----', '-----BEGIN PUBLIC KEY-----']
+  },
+  {
+    id: 'age_secret_key',
+    name: 'Age / SOPS Secret Key',
+    category: 'PRIVATE_KEY',
+    layer: 2,
+    priority: 15,
+    quickCheck: 'AGE-SECRET-KEY-1',
+    pattern: /\bAGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}\b/g,
+    description: 'Matches age / SOPS private keys used in GitOps homelab repos.',
+    falsePositives: ['age1... (public recipient keys are untouched)']
   },
   {
     id: 'openai_anthropic_token',
@@ -83,6 +97,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'SECRET',
     layer: 2,
     priority: 20,
+    quickCheck: 'sk-',
     pattern: /\bsk-(?:proj-|svcacct-|ant-[a-z0-9]+-)?[A-Za-z0-9_-]{20,}\b/g,
     description: 'Matches OpenAI and Anthropic secret API keys.',
     falsePositives: ['sk-short']
@@ -98,11 +113,56 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     falsePositives: ['ghp_short']
   },
   {
+    id: 'gitlab_token',
+    name: 'GitLab Token',
+    category: 'SECRET',
+    layer: 2,
+    priority: 32,
+    quickCheck: 'glpat-',
+    pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
+    description: 'Matches GitLab personal, group, and project access tokens.',
+    falsePositives: []
+  },
+  {
+    id: 'grafana_token',
+    name: 'Grafana Service Account Token',
+    category: 'SECRET',
+    layer: 2,
+    priority: 34,
+    quickCheck: 'glsa_',
+    pattern: /\bglsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}\b/g,
+    description: 'Matches Grafana service account tokens.',
+    falsePositives: []
+  },
+  {
+    id: 'huggingface_token',
+    name: 'Hugging Face Token',
+    category: 'SECRET',
+    layer: 2,
+    priority: 36,
+    quickCheck: 'hf_',
+    pattern: /\bhf_[A-Za-z0-9]{30,}\b/g,
+    description: 'Matches Hugging Face API access tokens.',
+    falsePositives: []
+  },
+  {
+    id: 'npm_token',
+    name: 'npm Access Token',
+    category: 'SECRET',
+    layer: 2,
+    priority: 38,
+    quickCheck: 'npm_',
+    pattern: /\bnpm_[A-Za-z0-9]{36}\b/g,
+    description: 'Matches npm registry access tokens.',
+    falsePositives: []
+  },
+  {
     id: 'google_api_key',
     name: 'Google API Key',
     category: 'SECRET',
     layer: 2,
     priority: 40,
+    quickCheck: 'AIza',
     pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g,
     description: 'Matches Google Cloud / Maps / Firebase API keys.',
     falsePositives: []
@@ -118,11 +178,23 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     falsePositives: []
   },
   {
+    id: 'digitalocean_token',
+    name: 'DigitalOcean Token',
+    category: 'SECRET',
+    layer: 2,
+    priority: 55,
+    quickCheck: 'dop_v1_',
+    pattern: /\bdop_v1_[a-f0-9]{64}\b/g,
+    description: 'Matches DigitalOcean personal access tokens.',
+    falsePositives: []
+  },
+  {
     id: 'tailscale_auth_key',
     name: 'Tailscale Auth Key',
     category: 'SECRET',
     layer: 2,
     priority: 60,
+    quickCheck: 'tskey-',
     pattern: /\btskey-[a-z]+-[A-Za-z0-9_-]{10,}\b/g,
     description: 'Matches Tailscale pre-auth and API keys.',
     falsePositives: []
@@ -143,8 +215,8 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'SECRET',
     layer: 2,
     priority: 80,
-    pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g,
-    description: 'Matches Slack bot, user, and app tokens.',
+    pattern: /\b(?:xox[baprs]-[0-9A-Za-z-]{10,}|xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+)\b/g,
+    description: 'Matches Slack bot, user, and app-level tokens.',
     falsePositives: []
   },
   {
@@ -153,6 +225,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'SECRET',
     layer: 2,
     priority: 90,
+    quickCheck: 'SG.',
     pattern: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g,
     description: 'Matches SendGrid API keys.',
     falsePositives: []
@@ -163,6 +236,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'WEBHOOK',
     layer: 2,
     priority: 100,
+    quickCheck: 'discord',
     pattern: /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g,
     description: 'Matches Discord webhook URLs including token segment.',
     falsePositives: []
@@ -173,6 +247,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'SECRET',
     layer: 2,
     priority: 110,
+    quickCheck: ':',
     pattern: /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g,
     description: 'Matches Telegram Bot API tokens.',
     falsePositives: []
@@ -183,6 +258,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'JWT',
     layer: 2,
     priority: 120,
+    quickCheck: 'eyJ',
     pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
     description: 'Matches three-segment JSON Web Tokens.',
     falsePositives: []
@@ -193,6 +269,7 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
     category: 'HASH',
     layer: 2,
     priority: 130,
+    quickCheck: '$',
     pattern: /(?:\$\$?2[aby]\$\$?\d{2}\$\$?[./A-Za-z0-9]{53}|\$\$?apr1\$\$?[./A-Za-z0-9$]{20,}|\$\$?argon2(?:id|i|d)\$\$?v=\d+\$\$?m=\d+,t=\d+,p=\d+\$\$?[A-Za-z0-9+/=]+\$\$?[A-Za-z0-9+/=]+|\$\$?[56]\$\$?(?:rounds=\d+\$\$?)?[./A-Za-z0-9]{8,16}\$\$?[./A-Za-z0-9]{43,86})/g,
     description: 'Matches bcrypt, Apache apr1, Argon2, and SHA-256/SHA-512 crypt hashes (including Traefik $$ escaping).',
     falsePositives: []
@@ -200,10 +277,12 @@ export const VALUE_SIGNATURE_RULES = Object.freeze([
 ].sort((a, b) => a.priority - b.priority));
 
 export const NETWORK_IDENTITY_RULES = Object.freeze({
-  urlCredTest: /[a-z][a-z0-9+.-]*:\/\/[^\/\s:@]*:[^\/\s@]+@/i,
-  urlCred: /([a-z][a-z0-9+.-]*:\/\/)([^\/\s:@]*):([^\/\s@]+)@/gi,
-  urlWithQuery: /\b[a-z][a-z0-9+.-]*:\/\/(?:<REDACTED[^>]*>|\[REDACTED[^\]]*\]|[^\s"'<>])+?\?(?:<REDACTED[^>]*>|\[REDACTED[^\]]*\]|[^\s"'<>)\]},])+/gi,
-  email: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  // Bounded RFC 3986 scheme length ({0,24}) prevents O(n^2) ReDoS on long alphanumeric/Base64 strings
+  urlCredTest: /\b[a-z][a-z0-9+.-]{0,24}:\/\/[^\/\s:@]*:[^\/\s@]+@/i,
+  urlCred: /(\b[a-z][a-z0-9+.-]{0,24}:\/\/)([^\/\s:@]*):([^\/\s@]+)@/gi,
+  urlWithQuery: /\b[a-z][a-z0-9+.-]{0,24}:\/\/(?:<REDACTED[^>]*>|\[REDACTED[^\]]*\]|[^\s"'<>])+?\?(?:<REDACTED[^>]*>|\[REDACTED[^\]]*\]|[^\s"'<>)\]},])+/gi,
+  // Bounded local-part (RFC 5321 max 64 chars) & explicit dot-separated labels prevent O(n^2) ReDoS
+  email: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\b/g,
   ipv4: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g,
   ipv6Candidate: /(^|[^0-9A-Fa-f:])([0-9A-Fa-f:]{4,39})(?![0-9A-Fa-f:])/g
 });

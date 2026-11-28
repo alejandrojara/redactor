@@ -2,17 +2,28 @@ import { PLACEHOLDER_RULES } from '../rules/registry.js';
 import { escapeRegex } from '../rules/helpers.js';
 
 /**
+ * Precompiles a single longest-first RegExp for highlighting suspicious high-entropy values
+ * so multi-thousand-line views compile the matcher once per render instead of once per line.
+ */
+export function compileSuspiciousRegex(suspiciousValues = []) {
+  if (suspiciousValues instanceof RegExp) return suspiciousValues;
+  const uniqueSusp = Array.from(new Set((suspiciousValues || []).filter(Boolean)))
+    .sort((a, b) => b.length - a.length);
+  return uniqueSusp.length > 0
+    ? new RegExp(`(${uniqueSusp.map(escapeRegex).join('|')})`, 'g')
+    : null;
+}
+
+/**
  * Tokenizes a single line of redacted output into plain text, green redacted placeholders,
  * and amber suspicious high-entropy candidates without ever using innerHTML.
  */
-export function tokenizeHighlightLine(line, suspiciousValues = []) {
+export function tokenizeHighlightLine(line, suspiciousValuesOrRegex = null) {
   if (!line) return [{ type: 'text', value: '' }];
 
-  const uniqueSusp = Array.from(new Set(suspiciousValues.filter(Boolean)))
-    .sort((a, b) => b.length - a.length);
-  const suspRe = uniqueSusp.length > 0
-    ? new RegExp(`(${uniqueSusp.map(escapeRegex).join('|')})`, 'g')
-    : null;
+  const suspRe = suspiciousValuesOrRegex instanceof RegExp
+    ? suspiciousValuesOrRegex
+    : compileSuspiciousRegex(suspiciousValuesOrRegex);
 
   const placeholderParts = line.split(PLACEHOLDER_RULES.tokenSplit);
   const tokens = [];

@@ -67,6 +67,11 @@ describe('Zero-Dependency Single-File & GitHub Pages Builds', () => {
     assert.ok(!xmlRes.output.includes('2001:db8:85a3::1'));
     assert.ok(xmlRes.output.includes('[REDACTED]'));
     assert.ok(xmlRes.output.includes('[REDACTED_IPV6]'));
+
+    // Ensure String.replace never corrupted $$ sequences (e.g. Traefik $$2y$$ bcrypt regex/sample)
+    assert.ok(html.includes('$$2y$$'), 'Double-dollar sequences must survive single-file bundling verbatim');
+    const traefikRes = engine.redactContent('label: "admin:$$2y$$10$$abcdefghijklmnopqrstuv1234567890123456789012345678901"');
+    assert.ok(traefikRes.output.includes('<REDACTED_HASH>'));
   });
 
   it('builds dist/pages/ with strict default-src self CSP and zero unsafe-inline or inline HTML styles', () => {

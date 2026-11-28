@@ -1,5 +1,11 @@
 import { HEADER_RULES } from '../rules/registry.js';
-import { isProtectedKey, shouldSkipSecretValue, makePlaceholder, applyCustomTermsSafe } from '../rules/helpers.js';
+import {
+  isProtectedKey,
+  isSensitiveKeyName,
+  shouldSkipSecretValue,
+  makePlaceholder,
+  applyCustomTermsSafe
+} from '../rules/helpers.js';
 import { redactInlineText, redactQueryStringInUrl, redactCookiePairs } from '../engine/inline.js';
 import { processJsonNode } from './json.js';
 import { splitValueAndComment, redactQuotedKeyValue } from './quotes.js';
@@ -10,9 +16,9 @@ const HTTP_RESPONSE_LINE_RE = /^HTTP\/[12](?:\.\d)?\s+\d{3}\b/i;
 
 /**
  * Dedicated HTTP / plain-text processor.
- * Properly handles HTTP request-line relative query strings, Cookie / Set-Cookie / Authorization
- * headers (without mis-parsing them as YAML keys), JSON HTTP bodies, multiline PEM keys,
- * and ad-hoc KEY=VALUE / CLI snippets.
+ * Properly handles multi-message HTTP traces, request-line relative query strings,
+ * Cookie / Set-Cookie / Authorization and custom sensitive headers, JSON HTTP bodies
+ * (preserving trailing newlines), multiline PEM keys, and ad-hoc KEY=VAL / key: val snippets.
  */
 export function processHttpOrPlainText(text, opts, ctx) {
   const lines = text.split(/\r?\n/);
@@ -29,24 +35,51 @@ export function processHttpOrPlainText(text, opts, ctx) {
       continue;
     }
 
-    // Blank line separating HTTP headers from body: check if the remaining body is valid JSON
+    // Blank line separating HTTP headers from body: detect JSON body up to next HTTP message or EOF
     if (line.trim() === '' && (inHttpMessage || seenHeaderLine)) {
       result.push(line);
-      const restBody = lines.slice(i + 1).join('\n');
-      const trimmedBody = restBody.trim();
-      if (trimmedBody && ((trimmedBody.startsWith('{') && trimmedBody.endsWith('}')) || (trimmedBody.startsWith('[') && trimmedBody.endsWith(']')))) {
-        try {
-          const parsedBody = JSON.parse(trimmedBody);
-          if (parsedBody !== null && typeof parsedBody === 'object') {
-            const sanitized = processJsonNode(parsedBody, 'body', opts, ctx);
-            const pretty = trimmedBody.includes('\n');
-            result.push(pretty ? JSON.stringify(sanitized, null, 2) : JSON.stringify(sanitized));
-            return result.join('\n');
-          }
-        } catch {
-          // Not valid JSON; continue line-by-line processing of the body
+
+      let nextHttpIdx = lines.length;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (HTTP_REQUEST_LINE_RE.test(lines[j]) || HTTP_RESPONSE_LINE_RE.test(lines[j])) {
+          nextHttpIdx = j;
+          break;
         }
       }
+
+      let bodyEnd = nextHttpIdx;
+      while (bodyEnd > i + 1 && lines[bodyEnd - 1].trim() === '') {
+        bodyEnd--;
+      }
+
+      if (bodyEnd > i + 1) {
+        const bodyLines = lines.slice(i + 1, bodyEnd);
+        const rawBody = bodyLines.join('\n');
+        const trimmedBody = rawBody.trim();
+        if (
+          (trimmedBody.startsWith('{') && trimmedBody.endsWith('}')) ||
+          (trimmedBody.startsWith('[') && trimmedBody.endsWith(']'))
+        ) {
+          try {
+            const parsedBody = JSON.parse(trimmedBody);
+            if (parsedBody !== null && typeof parsedBody === 'object') {
+              const sanitized = processJsonNode(parsedBody, 'body', opts, ctx);
+              const pretty = trimmedBody.includes('\n');
+              result.push(pretty ? JSON.stringify(sanitized, null, 2) : JSON.stringify(sanitized));
+              for (let k = bodyEnd; k < nextHttpIdx; k++) {
+                result.push(lines[k]);
+              }
+              i = nextHttpIdx - 1;
+              inHttpMessage = false;
+              seenHeaderLine = false;
+              continue;
+            }
+          } catch {
+            // Not valid JSON; continue line-by-line processing of the body
+          }
+        }
+      }
+
       inHttpMessage = false;
       seenHeaderLine = false;
       continue;
@@ -121,9 +154,18 @@ export function processHttpOrPlainText(text, opts, ctx) {
       continue;
     }
 
-    // Track generic HTTP header lines (e.g. Host:, Content-Type:, X-Forwarded-For:)
-    if (/^[A-Za-z][A-Za-z0-9-]*\s*:\s*/.test(line)) {
-      seenHeaderLine = true;
+    // Custom sensitive HTTP headers (e.g. X-Vault-Token:, X-Webhook-Secret:) or partial JSON/YAML key: value lines
+    const kvColonMatch = line.match(/^(\s*)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)\2(\s*:\s*)(.+?)(,?)$/);
+    if (kvColonMatch && !kvColonMatch[5].startsWith('//')) {
+      const [, lead, kQuote, key, sep, valRaw, trailingComma] = kvColonMatch;
+      if (!lead && !kQuote && !trailingComma) {
+        seenHeaderLine = true;
+      }
+      if (!isProtectedKey(key, opts) && isSensitiveKeyName(key)) {
+        const renderedVal = redactQuotedKeyValue(key, valRaw, `L${lineNo}:${key}`, opts, ctx);
+        result.push(`${lead}${kQuote}${key}${kQuote}${sep}${renderedVal}${trailingComma}`);
+        continue;
+      }
       result.push(redactInlineText(line, `L${lineNo}`, opts, ctx));
       continue;
     }

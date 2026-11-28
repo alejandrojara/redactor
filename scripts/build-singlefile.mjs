@@ -14,10 +14,11 @@ export function buildSingleFile() {
 
   const offlineCsp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\';">';
 
+  // Use callback replacements so JS/CSS containing $$, $', or $& are never corrupted by String.replace
   const finalHtml = htmlTemplate
-    .replace('<!-- CSP_META -->', offlineCsp)
-    .replace('<!-- STYLES_SLOT -->', `<style>\n${css.trim()}\n  </style>`)
-    .replace('<!-- SCRIPT_SLOT -->', `<script>\n${js.trim()}\n  </script>`);
+    .replace('<!-- CSP_META -->', () => offlineCsp)
+    .replace('<!-- STYLES_SLOT -->', () => `<style>\n${css.trim()}\n  </style>`)
+    .replace('<!-- SCRIPT_SLOT -->', () => `<script>\n${js.trim()}\n  </script>`);
 
   const distDir = path.join(repoRoot, 'dist');
   fs.mkdirSync(distDir, { recursive: true });

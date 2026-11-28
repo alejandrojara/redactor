@@ -121,78 +121,89 @@ export function redactInlineText(text, location, opts, ctx, forceUrls = false) {
 
   let out = text;
 
-  if (opts.urls || forceUrls) {
-    NETWORK_IDENTITY_RULES.urlCred.lastIndex = 0;
-    out = out.replace(NETWORK_IDENTITY_RULES.urlCred, (match, scheme, user, pass) => {
-      if (shouldSkipSecretValue(pass, opts)) return match;
-      const ph = makePlaceholder('SECRET', pass, opts, ctx);
-      ctx.audit.push({ location, rule: 'URL credential', detail: `${pass.length} chars → ${ph}` });
-      return `${scheme}${user}:${ph}@`;
-    });
+  if ((opts.urls || forceUrls) && out.includes('://')) {
+    if (out.includes('@')) {
+      NETWORK_IDENTITY_RULES.urlCred.lastIndex = 0;
+      out = out.replace(NETWORK_IDENTITY_RULES.urlCred, (match, scheme, user, pass) => {
+        if (shouldSkipSecretValue(pass, opts)) return match;
+        const ph = makePlaceholder('SECRET', pass, opts, ctx);
+        ctx.audit.push({ location, rule: 'URL credential', detail: `${pass.length} chars → ${ph}` });
+        return `${scheme}${user}:${ph}@`;
+      });
+    }
 
-    NETWORK_IDENTITY_RULES.urlWithQuery.lastIndex = 0;
-    out = out.replace(NETWORK_IDENTITY_RULES.urlWithQuery, (urlMatch) =>
-      redactQueryStringInUrl(urlMatch, location, opts, ctx)
-    );
+    if (out.includes('?')) {
+      NETWORK_IDENTITY_RULES.urlWithQuery.lastIndex = 0;
+      out = out.replace(NETWORK_IDENTITY_RULES.urlWithQuery, (urlMatch) =>
+        redactQueryStringInUrl(urlMatch, location, opts, ctx)
+      );
+    }
   }
 
   if (opts.tokens) {
-    const cookieMatch = out.match(HEADER_RULES.cookieHeaderLine);
-    if (cookieMatch) {
-      const [, lead, hName, sep, hVal] = cookieMatch;
-      if (!isProtectedKey(hName, opts)) {
-        out = `${lead}${hName}${sep}${redactCookiePairs(hVal, `${location}:${hName}`, opts, ctx)}`;
-      }
-    } else {
-      const headerMatch = out.match(HEADER_RULES.sensitiveHeaderLine);
-      if (headerMatch) {
-        const [, lead, hName, sep, hVal] = headerMatch;
+    if (out.includes(':')) {
+      const cookieMatch = out.match(HEADER_RULES.cookieHeaderLine);
+      if (cookieMatch) {
+        const [, lead, hName, sep, hVal] = cookieMatch;
         if (!isProtectedKey(hName, opts)) {
-          const authScheme = hVal.match(HEADER_RULES.authSchemePrefix);
-          if (authScheme) {
-            const [, scheme, cred] = authScheme;
-            if (!shouldSkipSecretValue(cred, opts)) {
-              const ph = makePlaceholder('SECRET', cred.trim(), opts, ctx);
+          out = `${lead}${hName}${sep}${redactCookiePairs(hVal, `${location}:${hName}`, opts, ctx)}`;
+        }
+      } else {
+        const headerMatch = out.match(HEADER_RULES.sensitiveHeaderLine);
+        if (headerMatch) {
+          const [, lead, hName, sep, hVal] = headerMatch;
+          if (!isProtectedKey(hName, opts)) {
+            const authScheme = hVal.match(HEADER_RULES.authSchemePrefix);
+            if (authScheme) {
+              const [, scheme, cred] = authScheme;
+              if (!shouldSkipSecretValue(cred, opts)) {
+                const ph = makePlaceholder('SECRET', cred.trim(), opts, ctx);
+                ctx.audit.push({
+                  location: `${location}:${hName}`,
+                  rule: `Header ${hName}`,
+                  detail: `${cred.trim().length} chars → ${ph}`
+                });
+                out = `${lead}${hName}${sep}${scheme}${ph}`;
+              }
+            } else if (!shouldSkipSecretValue(hVal, opts)) {
+              const ph = makePlaceholder('SECRET', hVal.trim(), opts, ctx);
               ctx.audit.push({
                 location: `${location}:${hName}`,
                 rule: `Header ${hName}`,
-                detail: `${cred.trim().length} chars → ${ph}`
+                detail: `${hVal.trim().length} chars → ${ph}`
               });
-              out = `${lead}${hName}${sep}${scheme}${ph}`;
+              out = `${lead}${hName}${sep}${ph}`;
             }
-          } else if (!shouldSkipSecretValue(hVal, opts)) {
-            const ph = makePlaceholder('SECRET', hVal.trim(), opts, ctx);
-            ctx.audit.push({
-              location: `${location}:${hName}`,
-              rule: `Header ${hName}`,
-              detail: `${hVal.trim().length} chars → ${ph}`
-            });
-            out = `${lead}${hName}${sep}${ph}`;
           }
         }
       }
     }
 
-    CLI_FLAG_RULES.inlineFlag.lastIndex = 0;
-    out = out.replace(CLI_FLAG_RULES.inlineFlag, (match, prefix, dqVal, sqVal, bareVal) => {
-      const secretVal = dqVal !== undefined ? dqVal : (sqVal !== undefined ? sqVal : bareVal);
-      if (shouldSkipSecretValue(secretVal, opts)) return match;
-      const quote = dqVal !== undefined ? '"' : (sqVal !== undefined ? "'" : '');
-      const ph = makePlaceholder('SECRET', secretVal, opts, ctx);
-      ctx.audit.push({ location, rule: 'Sensitive CLI flag', detail: `${secretVal.length} chars → ${ph}` });
-      return `${prefix}${quote}${ph}${quote}`;
-    });
+    if (out.includes('--')) {
+      CLI_FLAG_RULES.inlineFlag.lastIndex = 0;
+      out = out.replace(CLI_FLAG_RULES.inlineFlag, (match, prefix, dqVal, sqVal, bareVal) => {
+        const secretVal = dqVal !== undefined ? dqVal : (sqVal !== undefined ? sqVal : bareVal);
+        if (shouldSkipSecretValue(secretVal, opts)) return match;
+        const quote = dqVal !== undefined ? '"' : (sqVal !== undefined ? "'" : '');
+        const ph = makePlaceholder('SECRET', secretVal, opts, ctx);
+        ctx.audit.push({ location, rule: 'Sensitive CLI flag', detail: `${secretVal.length} chars → ${ph}` });
+        return `${prefix}${quote}${ph}${quote}`;
+      });
+    }
 
-    HEADER_RULES.authSchemeInline.lastIndex = 0;
-    out = out.replace(HEADER_RULES.authSchemeInline, (match, prefix, token) => {
-      if (shouldSkipSecretValue(token, opts)) return match;
-      if (/^basic\s+/i.test(prefix) && /^[a-z]+$/.test(token)) return match;
-      const ph = makePlaceholder('SECRET', token, opts, ctx);
-      ctx.audit.push({ location, rule: 'Authorization header', detail: `${token.length} chars → ${ph}` });
-      return `${prefix}${ph}`;
-    });
+    if (out.includes('Bearer') || out.includes('Basic')) {
+      HEADER_RULES.authSchemeInline.lastIndex = 0;
+      out = out.replace(HEADER_RULES.authSchemeInline, (match, prefix, token) => {
+        if (shouldSkipSecretValue(token, opts)) return match;
+        if (/^basic\s+/i.test(prefix) && /^[a-z]+$/.test(token)) return match;
+        const ph = makePlaceholder('SECRET', token, opts, ctx);
+        ctx.audit.push({ location, rule: 'Authorization header', detail: `${token.length} chars → ${ph}` });
+        return `${prefix}${ph}`;
+      });
+    }
 
     for (const rule of VALUE_SIGNATURE_RULES) {
+      if (rule.quickCheck && !out.includes(rule.quickCheck)) continue;
       rule.pattern.lastIndex = 0;
       out = out.replace(rule.pattern, (full) => {
         if (PLACEHOLDER_RULES.alreadyRedacted.test(full) || isIgnoredLiteral(full, opts)) return full;
@@ -203,7 +214,7 @@ export function redactInlineText(text, location, opts, ctx, forceUrls = false) {
     }
   }
 
-  if (opts.emails) {
+  if (opts.emails && out.includes('@')) {
     NETWORK_IDENTITY_RULES.email.lastIndex = 0;
     out = out.replace(NETWORK_IDENTITY_RULES.email, (m) => {
       if (/^git@github\.com$/i.test(m) || isIgnoredLiteral(m, opts)) return m;
@@ -214,23 +225,27 @@ export function redactInlineText(text, location, opts, ctx, forceUrls = false) {
   }
 
   if (opts.publicIps) {
-    NETWORK_IDENTITY_RULES.ipv4.lastIndex = 0;
-    out = out.replace(NETWORK_IDENTITY_RULES.ipv4, (ip, offset, fullStr) => {
-      if (isPrivateOrSpecialIPv4(ip) || isIgnoredLiteral(ip, opts)) return ip;
-      const prev = offset > 0 ? fullStr[offset - 1] : '';
-      if (/[vV\d.-]/.test(prev)) return ip;
-      const ph = makePlaceholder('IP', ip, opts, ctx);
-      ctx.audit.push({ location, rule: 'Public IPv4', detail: `${ip.length} chars → ${ph}` });
-      return ph;
-    });
+    if (out.includes('.')) {
+      NETWORK_IDENTITY_RULES.ipv4.lastIndex = 0;
+      out = out.replace(NETWORK_IDENTITY_RULES.ipv4, (ip, offset, fullStr) => {
+        if (isPrivateOrSpecialIPv4(ip) || isIgnoredLiteral(ip, opts)) return ip;
+        const prev = offset > 0 ? fullStr[offset - 1] : '';
+        if (/[vV\d.-]/.test(prev)) return ip;
+        const ph = makePlaceholder('IP', ip, opts, ctx);
+        ctx.audit.push({ location, rule: 'Public IPv4', detail: `${ip.length} chars → ${ph}` });
+        return ph;
+      });
+    }
 
-    NETWORK_IDENTITY_RULES.ipv6Candidate.lastIndex = 0;
-    out = out.replace(NETWORK_IDENTITY_RULES.ipv6Candidate, (full, lead, cand) => {
-      if (!isGlobalUnicastIPv6(cand) || isIgnoredLiteral(cand, opts)) return full;
-      const ph = makePlaceholder('IPV6', cand.toLowerCase(), opts, ctx);
-      ctx.audit.push({ location, rule: 'Public IPv6', detail: `${cand.length} chars → ${ph}` });
-      return `${lead}${ph}`;
-    });
+    if (out.includes(':')) {
+      NETWORK_IDENTITY_RULES.ipv6Candidate.lastIndex = 0;
+      out = out.replace(NETWORK_IDENTITY_RULES.ipv6Candidate, (full, lead, cand) => {
+        if (!isGlobalUnicastIPv6(cand) || isIgnoredLiteral(cand, opts)) return full;
+        const ph = makePlaceholder('IPV6', cand.toLowerCase(), opts, ctx);
+        ctx.audit.push({ location, rule: 'Public IPv6', detail: `${cand.length} chars → ${ph}` });
+        return `${lead}${ph}`;
+      });
+    }
   }
 
   out = applyCustomTermsSafe(out, location, opts, ctx);

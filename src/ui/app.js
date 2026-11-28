@@ -7,7 +7,7 @@ import {
 } from '../engine/index.js';
 import { detectBrowserLang, getMessages } from './i18n.js';
 import { SAMPLES } from './samples.js';
-import { tokenizeHighlightLine, computeLineDiff } from './highlighter.js';
+import { compileSuspiciousRegex, tokenizeHighlightLine, computeLineDiff } from './highlighter.js';
 
 const STORAGE_KEY = 'homelab_redactor_v4_prefs';
 const LEGACY_STORAGE_KEY = 'homelab_redactor_v3_prefs';
@@ -36,6 +36,7 @@ function initApp() {
   let currentLang = detectBrowserLang();
   let currentTheme = 'dark';
   let currentView = 'plain'; // 'plain' | 'highlight' | 'diff'
+  let lastInput = '';
   let lastResult = null;
   let lastSuggestedExt = '.txt';
   let loadedFileBaseName = 'redacted';
@@ -227,8 +228,8 @@ function initApp() {
     for (const r of rows) tbody.appendChild(r);
   }
 
-  function appendHighlightedTokens(container, text, suspiciousValues) {
-    const tokens = tokenizeHighlightLine(text, suspiciousValues);
+  function appendHighlightedTokens(container, text, suspRe) {
+    const tokens = tokenizeHighlightLine(text, suspRe);
     const m = msg();
     for (const tok of tokens) {
       if (tok.type === 'redacted') {
@@ -263,7 +264,7 @@ function initApp() {
       return;
     }
 
-    const suspiciousValues = res.suspicious.map((s) => s.rawValue);
+    const suspRe = compileSuspiciousRegex(res.suspicious.map((s) => s.rawValue));
     const lines = res.output.split(/\r?\n/);
     const frag = document.createDocumentFragment();
 
@@ -277,7 +278,7 @@ function initApp() {
 
       const content = document.createElement('span');
       content.className = 'line-content';
-      appendHighlightedTokens(content, lines[i], suspiciousValues);
+      appendHighlightedTokens(content, lines[i], suspRe);
 
       row.append(num, content);
       frag.appendChild(row);
@@ -298,7 +299,7 @@ function initApp() {
     }
 
     const onlyChanged = el('optDiffOnlyChanged').checked;
-    const diffRows = computeLineDiff(inputArea.value, res.output);
+    const diffRows = computeLineDiff(lastInput, res.output);
     const visibleRows = onlyChanged ? diffRows.filter((r) => r.type !== 'same') : diffRows;
 
     if (visibleRows.length === 0) {
@@ -309,7 +310,7 @@ function initApp() {
       return;
     }
 
-    const suspiciousValues = res.suspicious.map((s) => s.rawValue);
+    const suspRe = compileSuspiciousRegex(res.suspicious.map((s) => s.rawValue));
     const frag = document.createDocumentFragment();
 
     for (const item of visibleRows) {
@@ -327,7 +328,7 @@ function initApp() {
       const content = document.createElement('span');
       content.className = 'line-content';
       if (item.type === 'added' || item.type === 'same') {
-        appendHighlightedTokens(content, item.text, suspiciousValues);
+        appendHighlightedTokens(content, item.text, suspRe);
       } else {
         content.textContent = item.text;
       }
@@ -430,7 +431,8 @@ function initApp() {
   function runRedaction() {
     savePreferences();
     const opts = getOptions();
-    const res = redactContent(inputArea.value, opts);
+    lastInput = inputArea.value;
+    const res = redactContent(lastInput, opts);
     lastResult = res;
     outputArea.value = res.output;
     lastSuggestedExt = res.suggestedExt || '.txt';
@@ -486,6 +488,7 @@ function initApp() {
           ul.appendChild(li);
         }
         el('fileModal').classList.remove('hidden');
+        el('modalCancel').focus();
       } else {
         readTextFile(file);
       }
@@ -493,19 +496,24 @@ function initApp() {
     probeReader.readAsArrayBuffer(file.slice(0, 4096));
   }
 
-  // Resizable panel divider
+  // Resizable panel divider (mouse + touch via Pointer Events; double-click resets 50/50)
   const splitter = el('splitter');
   const leftPane = el('leftPane');
   const rightPane = el('rightPane');
   const splitWrap = el('splitWrap');
   let isDraggingSplit = false;
 
-  splitter.addEventListener('mousedown', (e) => {
+  splitter.addEventListener('pointerdown', (e) => {
     isDraggingSplit = true;
     splitter.classList.add('dragging');
+    if (splitter.setPointerCapture) splitter.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
-  window.addEventListener('mousemove', (e) => {
+  splitter.addEventListener('dblclick', () => {
+    leftPane.style.flex = '';
+    rightPane.style.flex = '';
+  });
+  window.addEventListener('pointermove', (e) => {
     if (!isDraggingSplit) return;
     const rect = splitWrap.getBoundingClientRect();
     const minPx = 280;
@@ -514,21 +522,24 @@ function initApp() {
     leftPane.style.flex = `0 0 ${pct.toFixed(2)}%`;
     rightPane.style.flex = `1 1 ${(100 - pct).toFixed(2)}%`;
   });
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('pointerup', () => {
     if (!isDraggingSplit) return;
     isDraggingSplit = false;
     splitter.classList.remove('dragging');
   });
 
-  // Preference persistence listeners
-  const prefControlIds = [
+  // Preference persistence listeners (toggle options automatically refresh active output)
+  const autoRefreshIds = new Set([
     'optKeys',
     'optUrls',
     'optTokens',
     'optEmails',
     'optPublicIps',
     'optCorrelated',
-    'optSortJson',
+    'optSortJson'
+  ]);
+  const prefControlIds = [
+    ...autoRefreshIds,
     'customTerms',
     'protectedFields',
     'ignoredWords',
@@ -546,8 +557,16 @@ function initApp() {
       } else {
         savePreferences();
       }
+      if (autoRefreshIds.has(id) && lastResult && inputArea.value.trim()) {
+        runRedaction();
+      }
     });
   }
+  el('formatMode').addEventListener('change', () => {
+    if (lastResult && inputArea.value.trim()) {
+      runRedaction();
+    }
+  });
 
   el('btnTheme').addEventListener('click', () => {
     applyTheme(currentTheme === 'light' ? 'dark' : 'light');
@@ -587,6 +606,9 @@ function initApp() {
           throw new Error('Invalid schema');
         }
         savePreferences();
+        if (lastResult && inputArea.value.trim()) {
+          runRedaction();
+        }
         el('statusMsg').textContent = msg().statusPrefsImported;
       } catch {
         el('statusMsg').textContent = msg().statusPrefsInvalid;
@@ -602,6 +624,7 @@ function initApp() {
     } catch {
       // ignore
     }
+    el('formatMode').value = 'auto';
     el('optKeys').checked = true;
     el('optUrls').checked = true;
     el('optTokens').checked = true;
@@ -613,6 +636,9 @@ function initApp() {
     el('protectedFields').value = '';
     el('ignoredWords').value = '';
     applyTheme('dark');
+    if (lastResult && inputArea.value.trim()) {
+      runRedaction();
+    }
     el('statusMsg').textContent = msg().statusPrefsReset;
   });
 
@@ -665,6 +691,7 @@ function initApp() {
   el('btnClear').addEventListener('click', () => {
     inputArea.value = '';
     outputArea.value = '';
+    lastInput = '';
     lastResult = null;
     loadedFileBaseName = 'redacted';
     el('inFileLabel').textContent = '';
@@ -717,14 +744,23 @@ function initApp() {
     if (f) inspectAndLoadFile(f);
   });
 
-  el('modalCancel').addEventListener('click', () => {
+  function closeFileModal() {
     pendingFileToLoad = null;
     el('fileModal').classList.add('hidden');
+  }
+
+  el('modalCancel').addEventListener('click', closeFileModal);
+  el('fileModal').addEventListener('click', (e) => {
+    if (e.target === el('fileModal')) closeFileModal();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el('fileModal').classList.contains('hidden')) {
+      closeFileModal();
+    }
   });
   el('modalConfirm').addEventListener('click', () => {
     const f = pendingFileToLoad;
-    pendingFileToLoad = null;
-    el('fileModal').classList.add('hidden');
+    closeFileModal();
     if (f) readTextFile(f);
   });
 

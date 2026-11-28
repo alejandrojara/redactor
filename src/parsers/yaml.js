@@ -288,20 +288,34 @@ export function processYamlText(text, opts, ctx) {
             const rawVal = closeIdx !== -1 ? rest.slice(0, closeIdx) : rest;
             const trail = closeIdx !== -1 ? rest.slice(closeIdx + 1) : '';
             const nv = redactKeyValue(k, rawVal, `L${lineNo} (comment):${k}`, opts, ctx);
-            result.push(`${cPrefix}${lPref}${lq}${k}=${nv}${lq}${trail}`);
+            const safeTrail = trail ? redactInlineText(trail, `L${lineNo} (comment)`, opts, ctx) : '';
+            result.push(`${cPrefix}${lPref}${lq}${k}=${nv}${lq}${safeTrail}`);
           } else {
             const { valPart, trailingComment } = splitValueAndComment(rest);
             const rv = redactQuotedKeyValue(k, valPart, `L${lineNo} (comment):${k}`, opts, ctx);
-            result.push(`${cPrefix}${lPref}${k}=${rv}${trailingComment}`);
+            const safeTrail = trailingComment ? redactInlineText(trailingComment, `L${lineNo} (comment)`, opts, ctx) : '';
+            result.push(`${cPrefix}${lPref}${k}=${rv}${safeTrail}`);
           }
           continue;
         }
-        const cMap = cBody.match(/^((?:-\s+)?)(["']?)([A-Za-z0-9_.-]+)\2(\s*:(?:\s+|$))(.*)$/);
+        const cMap = cBody.match(/^((?:-\s+)?)(["']?)([A-Za-z0-9_.-][A-Za-z0-9_./-]*)\2(\s*:(?:\s+|$))(.*)$/);
         if (cMap && cMap[5].trim()) {
           const [, mPref, kq, k, sep, rest] = cMap;
           const { valPart, trailingComment } = splitValueAndComment(rest);
+          const valTrimmed = valPart.trim();
+          const safeTrail = trailingComment ? redactInlineText(trailingComment, `L${lineNo} (comment)`, opts, ctx) : '';
+          if (!isProtectedKey(k, opts) && valTrimmed.startsWith('{') && valTrimmed.endsWith('}')) {
+            const rv = redactYamlFlowMapping(valPart, `L${lineNo} (comment):${k}`, opts, ctx);
+            result.push(`${cPrefix}${mPref}${kq}${k}${kq}${sep}${rv}${safeTrail}`);
+            continue;
+          }
+          if (!isProtectedKey(k, opts) && valTrimmed.startsWith('[') && valTrimmed.endsWith(']')) {
+            const rv = redactYamlFlowSequence(valPart, `L${lineNo} (comment):${k}`, opts, ctx);
+            result.push(`${cPrefix}${mPref}${kq}${k}${kq}${sep}${rv}${safeTrail}`);
+            continue;
+          }
           const rv = redactQuotedKeyValue(k, valPart, `L${lineNo} (comment):${k}`, opts, ctx);
-          result.push(`${cPrefix}${mPref}${kq}${k}${kq}${sep}${rv}${trailingComment}`);
+          result.push(`${cPrefix}${mPref}${kq}${k}${kq}${sep}${rv}${safeTrail}`);
           continue;
         }
         const cBareEnv = cBody.match(/^((?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(.*)$/);
@@ -309,7 +323,8 @@ export function processYamlText(text, opts, ctx) {
           const [, ePref, k, eqSep, rest] = cBareEnv;
           const { valPart, trailingComment } = splitValueAndComment(rest);
           const rv = redactQuotedKeyValue(k, valPart, `L${lineNo} (comment):${k}`, opts, ctx);
-          result.push(`${cPrefix}${ePref}${k}${eqSep}${rv}${trailingComment}`);
+          const safeTrail = trailingComment ? redactInlineText(trailingComment, `L${lineNo} (comment)`, opts, ctx) : '';
+          result.push(`${cPrefix}${ePref}${k}${eqSep}${rv}${safeTrail}`);
           continue;
         }
       }
@@ -359,17 +374,19 @@ export function processYamlText(text, opts, ctx) {
       continue;
     }
 
-    // YAML key: value mapping
-    const mapMatch = line.match(/^(\s*(?:-\s+)?)(["']?)([A-Za-z0-9_.-]+)\2(\s*:(?:\s+|$))(.*)$/);
+    // YAML key: value mapping (supports Docker/Kubernetes keys with slashes like app.kubernetes.io/api-key)
+    const mapMatch = line.match(/^(\s*(?:-\s+)?)(["']?)([A-Za-z0-9_.-][A-Za-z0-9_./-]*)\2(\s*:(?:\s+|$))(.*)$/);
     if (mapMatch) {
       const [, prefix, kQuote, key, sep, rest] = mapMatch;
       const trimmedRest = rest.trim();
 
-      if (/^[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmedRest)) {
+      if (/^[|>](?:[+-]?\d*|\d+[+-]?)(?:\s+#.*)?$/.test(trimmedRest)) {
         if (opts.keys && !isProtectedKey(key, opts) && isSensitiveKeyName(key)) {
           multilineState = { baseIndent: indent, key, startLineNo: lineNo, lines: [] };
         }
-        result.push(line);
+        const { valPart, trailingComment } = splitValueAndComment(rest);
+        const safeComment = trailingComment ? redactInlineText(trailingComment, `L${lineNo} (comment)`, opts, ctx) : '';
+        result.push(`${prefix}${kQuote}${key}${kQuote}${sep}${valPart}${safeComment}`);
         continue;
       }
 

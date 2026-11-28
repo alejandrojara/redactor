@@ -15,9 +15,9 @@ export function buildPages() {
   const pagesCsp = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\'; object-src \'none\'; base-uri \'none\'; form-action \'none\';">';
 
   const finalHtml = htmlTemplate
-    .replace('<!-- CSP_META -->', pagesCsp)
-    .replace('<!-- STYLES_SLOT -->', '<link rel="stylesheet" href="app.css">')
-    .replace('<!-- SCRIPT_SLOT -->', '<script src="app.js" defer></script>');
+    .replace('<!-- CSP_META -->', () => pagesCsp)
+    .replace('<!-- STYLES_SLOT -->', () => '<link rel="stylesheet" href="app.css">')
+    .replace('<!-- SCRIPT_SLOT -->', () => '<script src="app.js" defer></script>');
 
   const pagesDir = path.join(repoRoot, 'dist/pages');
   fs.mkdirSync(pagesDir, { recursive: true });

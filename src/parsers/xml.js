@@ -85,16 +85,41 @@ export function processXmlText(rawText, opts, ctx, xmlImpl = globalThis) {
       const tagName = node.nodeName;
       const elemPath = path ? `${path}/${tagName}` : tagName;
 
+      const attrs = node.attributes ? Array.from(node.attributes) : [];
+      const hasTextContent = Array.from(node.childNodes || []).some(
+        (c) => (c.nodeType === 3 || c.nodeType === 4) && c.nodeValue && c.nodeValue.trim().length > 0
+      );
+      const hasValueAttr = attrs.some((a) => /^value$/i.test(a.name));
+
       let attrKey = '';
-      if (node.attributes && node.attributes.length > 0) {
-        for (const attr of Array.from(node.attributes)) {
+      for (const attr of attrs) {
+        if (/^(?:name|key|id)$/i.test(attr.name) && attr.value) {
+          attrKey = attr.value;
+        }
+      }
+
+      if (attrs.length > 0) {
+        for (const attr of attrs) {
           const aName = attr.name;
-          if (/^(?:name|key|id)$/i.test(aName) && attr.value) {
-            attrKey = attr.value;
+          if (isProtectedKey(aName, opts)) continue;
+
+          // Treat key="..." as a field identifier (not a secret) when paired with value="..." or element text
+          if (
+            /^key$/i.test(aName) &&
+            (hasValueAttr || (hasTextContent && /^[A-Za-z_][A-Za-z0-9_.-]{0,60}$/.test(attr.value.trim())))
+          ) {
+            attr.value = redactInlineText(attr.value, `${elemPath}@${aName}`, opts, ctx);
+            continue;
           }
-          if (!isProtectedKey(aName, opts)) {
-            attr.value = redactKeyValue(aName, attr.value, `${elemPath}@${aName}`, opts, ctx);
+
+          // For <add key="db_password" value="secret" /> or <param name="api_token" value="secret" />
+          if (/^value$/i.test(aName) && attrKey && !isProtectedKey(attrKey, opts)) {
+            const effectiveKey = isSensitiveKeyName(attrKey) ? attrKey : aName;
+            attr.value = redactKeyValue(effectiveKey, attr.value, `${elemPath}[${attrKey}]@${aName}`, opts, ctx);
+            continue;
           }
+
+          attr.value = redactKeyValue(aName, attr.value, `${elemPath}@${aName}`, opts, ctx);
         }
       }
 

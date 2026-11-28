@@ -15,7 +15,12 @@ export function detectFormat(cleanInput) {
     return 'json';
   }
 
-  if (trimmed.startsWith('<?xml') || /^<!DOCTYPE\b/i.test(trimmed) || /^<[A-Za-z_][\w:.-]*[\s>/]/.test(trimmed)) {
+  if (
+    trimmed.startsWith('<?xml') ||
+    /^<!DOCTYPE\b/i.test(trimmed) ||
+    /^<[A-Za-z_][\w:.-]*[\s>/]/.test(trimmed) ||
+    (trimmed.startsWith('<!--') && /<[A-Za-z_][\w:.-]*[\s>/]/.test(trimmed))
+  ) {
     return 'xml';
   }
 
@@ -40,7 +45,10 @@ export function detectFormat(cleanInput) {
       }
     }
 
-    if (httpHeaderCount >= 2 && httpHeaderCount >= yamlCount / 2 && envCount === 0) {
+    if (
+      (httpHeaderCount >= 2 && httpHeaderCount >= yamlCount / 2 && envCount === 0) ||
+      (httpHeaderCount === nonEmptyLines.length && httpHeaderCount >= 1)
+    ) {
       return 'text';
     }
     if (envCount > 0 && yamlCount === 0) return 'env';

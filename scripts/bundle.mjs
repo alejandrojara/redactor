@@ -17,7 +17,34 @@ function transformModule(code, absPath, resolveImport) {
   const exportedNames = [];
   let transformed = code;
 
-  // 1. Transform static named imports: import { a, b as c } from './x.js';
+  // 1. Transform re-exports: export { a, b as c } from './x.js';
+  transformed = transformed.replace(
+    /^\s*export\s*\{([\s\S]*?)\}\s*from\s*['"]([^'"]+)['"]\s*;?/gm,
+    (_full, specifiers, relSpec) => {
+      const targetId = resolveImport(absPath, relSpec);
+      const assigns = specifiers
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => {
+          const asMatch = s.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
+          if (asMatch) return `exports.${asMatch[2]} = __reexp.${asMatch[1]};`;
+          return `exports.${s} = __reexp.${s};`;
+        });
+      return `{ const __reexp = __require(${JSON.stringify(targetId)}); ${assigns.join(' ')} }`;
+    }
+  );
+
+  // 2. Transform namespace imports: import * as ns from './x.js';
+  transformed = transformed.replace(
+    /^\s*import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]\s*;?/gm,
+    (_full, nsName, relSpec) => {
+      const targetId = resolveImport(absPath, relSpec);
+      return `const ${nsName} = __require(${JSON.stringify(targetId)});`;
+    }
+  );
+
+  // 3. Transform static named imports: import { a, b as c } from './x.js';
   transformed = transformed.replace(
     /^\s*import\s*\{([\s\S]*?)\}\s*from\s*['"]([^'"]+)['"]\s*;?/gm,
     (_full, specifiers, relSpec) => {
@@ -35,7 +62,7 @@ function transformModule(code, absPath, resolveImport) {
     }
   );
 
-  // 2. Transform export { a, b as c };
+  // 4. Transform local export list: export { a, b as c };
   transformed = transformed.replace(
     /^\s*export\s*\{([\s\S]*?)\}\s*;?/gm,
     (_full, specifiers) => {
@@ -52,7 +79,7 @@ function transformModule(code, absPath, resolveImport) {
     }
   );
 
-  // 3. Transform export function / const / let / class declarations
+  // 5. Transform export function / const / let / var / class declarations
   transformed = transformed.replace(
     /^export\s+(async\s+)?function\s+([A-Za-z_$][\w$]*)/gm,
     (_full, asyncKw, name) => {
@@ -72,6 +99,12 @@ function transformModule(code, absPath, resolveImport) {
   if (exportedNames.length > 0) {
     const tail = exportedNames.map((n) => `exports.${n} = ${n};`).join('\n');
     transformed = `${transformed.trimEnd()}\n\n${tail}\n`;
+  }
+
+  // Guardrail: fail loudly if any unsupported top-level import/export syntax remains
+  const strayMatch = transformed.match(/^(?:import|export)\s+[^\n]+/m);
+  if (strayMatch) {
+    throw new Error(`Unsupported ESM syntax in ${toModuleId(absPath)}: ${strayMatch[0]}`);
   }
 
   return transformed;

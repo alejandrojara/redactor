@@ -1,9 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { tokenizeHighlightLine, computeLineDiff } from '../src/ui/highlighter.js';
+import { compileSuspiciousRegex, tokenizeHighlightLine, computeLineDiff } from '../src/ui/highlighter.js';
 
 describe('Visual Highlight Tokenizer & Diff Engine', () => {
+  it('precompiles suspicious regex once and reuses it consistently across multiple lines', () => {
+    const suspRe = compileSuspiciousRegex(['Xq9Lm2Kp8Vw4Zr7Tn1Yb5Hc3Jf6Ds0Qa', '9f8e7d6c5b4a39281726354453627180']);
+    assert.ok(suspRe instanceof RegExp);
+    const t1 = tokenizeHighlightLine('A=Xq9Lm2Kp8Vw4Zr7Tn1Yb5Hc3Jf6Ds0Qa', suspRe);
+    const t2 = tokenizeHighlightLine('B=9f8e7d6c5b4a39281726354453627180', suspRe);
+    assert.equal(t1.find((t) => t.type === 'suspicious').value, 'Xq9Lm2Kp8Vw4Zr7Tn1Yb5Hc3Jf6Ds0Qa');
+    assert.equal(t2.find((t) => t.type === 'suspicious').value, '9f8e7d6c5b4a39281726354453627180');
+  });
+
   it('tokenizes redacted placeholders (<REDACTED>, [REDACTED_1]) and suspicious values cleanly', () => {
     const line = 'PASS=<REDACTED_1> XML=[REDACTED_COOKIE] MYSTERY=Xq9Lm2Kp8Vw4Zr7Tn1Yb5Hc3Jf6Ds0Qa';
     const tokens = tokenizeHighlightLine(line, ['Xq9Lm2Kp8Vw4Zr7Tn1Yb5Hc3Jf6Ds0Qa']);
