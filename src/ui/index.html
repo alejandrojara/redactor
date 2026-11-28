@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="100% offline, zero-dependency, auditable secret redactor for homelab configs (Docker Compose, Cosmos Cloud JSON, .env, OPNsense XML, HTTP traces).">
+  <!-- CSP_META -->
+  <title data-i18n="pageTitle">Homelab Redactor (100% Offline)</title>
+  <!-- STYLES_SLOT -->
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 data-i18n="appTitle">Homelab Redactor · Compose, Cosmos, .env, XML &amp; HTTP</h1>
+        <div class="muted" data-i18n="appSubtitle">Selectively masks API keys, passwords, tokens, cookies, and private terms while keeping technical configuration intact.</div>
+      </div>
+      <div class="header-right">
+        <span class="badge-offline" data-i18n="badgeOffline">100% Local · Strict CSP</span>
+        <button class="small" id="btnLang" type="button" title="Switch interface language">ES</button>
+        <button class="small" id="btnTheme" type="button" title="Toggle dark / light theme">Theme: Dark</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="controls" aria-label="Redaction options">
+        <div class="row">
+          <label class="inline-label">
+            <span data-i18n="formatLabel">Format:</span>
+            <select id="formatMode">
+              <option value="auto" selected data-i18n="fmtAuto">Auto-detect</option>
+              <option value="json" data-i18n="fmtJson">JSON (Cosmos Cloud)</option>
+              <option value="yaml" data-i18n="fmtYaml">YAML (Docker Compose)</option>
+              <option value="env" data-i18n="fmtEnv">.env / INI</option>
+              <option value="xml" data-i18n="fmtXml">XML (OPNsense / Config)</option>
+              <option value="text" data-i18n="fmtText">HTTP / Plain text</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="optKeys" checked> <span data-i18n="optKeys">Sensitive keys</span></label>
+          <label class="check"><input type="checkbox" id="optUrls" checked> <span data-i18n="optUrls">URLs &amp; Query Strings</span></label>
+          <label class="check"><input type="checkbox" id="optTokens" checked> <span data-i18n="optTokens">Tokens, PEM, Hashes, CLI &amp; Cookies</span></label>
+          <label class="check"><input type="checkbox" id="optEmails"> <span data-i18n="optEmails">Emails</span></label>
+          <label class="check"><input type="checkbox" id="optPublicIps"> <span data-i18n="optPublicIps">Public IPs (IPv4 / IPv6)</span></label>
+          <label class="check"><input type="checkbox" id="optCorrelated"> <span data-i18n="optCorrelated">Correlated placeholders</span> (<code>&lt;REDACTED_1&gt;</code>)</label>
+          <label class="check"><input type="checkbox" id="optSortJson"> <span data-i18n="optSortJson">Sort JSON keys (A–Z)</span></label>
+        </div>
+
+        <div class="row">
+          <label for="customTerms" class="inline-label-nowrap" data-i18n="customTermsLabel">Extra domains or terms to redact:</label>
+          <input type="text" id="customTerms" data-i18n-placeholder="customTermsPlaceholder" placeholder="e.g. myhomelab.net, internal.local, myusername (comma-separated)">
+        </div>
+
+        <details class="advanced" id="advancedBox">
+          <summary data-i18n="advancedSummary">Custom lists, preferences &amp; backup (protected fields / ignored values)</summary>
+          <div class="adv-grid">
+            <div class="field">
+              <label for="protectedFields"><strong data-i18n="protectedFieldsLabel">Protected fields (never redact value)</strong></label>
+              <input type="text" id="protectedFields" data-i18n-placeholder="protectedFieldsPlaceholder" placeholder="e.g. api_key_header, auth_provider, nextauth_url">
+              <span class="hint" data-i18n="protectedFieldsHint">Case- and separator-insensitive match (api_key = apiKey).</span>
+            </div>
+            <div class="field">
+              <label for="ignoredWords"><strong data-i18n="ignoredWordsLabel">Ignored values / literals</strong></label>
+              <input type="text" id="ignoredWords" data-i18n-placeholder="ignoredWordsPlaceholder" placeholder="e.g. localhost, example.com, dummy_value">
+              <span class="hint" data-i18n="ignoredWordsHint">Exact values that stay untouched even inside sensitive fields.</span>
+            </div>
+          </div>
+          <div class="row row-spaced">
+            <label class="check"><input type="checkbox" id="optPersistPrefs" checked> <span data-i18n="optPersistPrefs">Remember options and lists in this browser (localStorage; never stores session-only secrets)</span></label>
+            <span class="spacer"></span>
+            <button class="small" id="btnExportPrefs" type="button" data-i18n="btnExportPrefs">Export prefs (JSON)</button>
+            <button class="small" id="btnImportPrefs" type="button" data-i18n="btnImportPrefs">Import prefs (JSON)</button>
+            <input type="file" id="prefsFileInput" class="hidden" accept=".json,application/json">
+            <button class="small" id="btnResetPrefs" type="button" data-i18n="btnResetPrefs">Reset preferences</button>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button class="primary" id="btnRedact" type="button" data-i18n="btnRedact">Redact secrets</button>
+          <button class="success" id="btnCopy" type="button" data-i18n="btnCopy">Copy output</button>
+          <button id="btnSave" type="button" data-i18n="btnSave">Save file</button>
+          <button id="btnClear" type="button" data-i18n="btnClear">Clear</button>
+          <span class="spacer"></span>
+          <button class="small" id="btnUpload" type="button" data-i18n="btnUpload">Load file…</button>
+          <input type="file" id="fileInput" class="hidden" accept=".json,.yml,.yaml,.env,.xml,.txt,.conf,.ini,.log,.http">
+          <button class="small" id="btnSampleJson" type="button" data-i18n="btnSampleJson">Sample: Cosmos JSON</button>
+          <button class="small" id="btnSampleYaml" type="button" data-i18n="btnSampleYaml">Sample: Compose YAML</button>
+          <button class="small" id="btnSampleEnv" type="button" data-i18n="btnSampleEnv">Sample: .env</button>
+          <button class="small" id="btnSampleXml" type="button" data-i18n="btnSampleXml">Sample: OPNsense XML</button>
+          <button class="small" id="btnSampleHttp" type="button" data-i18n="btnSampleHttp">Sample: HTTP</button>
+        </div>
+      </section>
+
+      <section class="split-wrap" id="splitWrap">
+        <div class="pane" id="leftPane">
+          <div class="pane-head">
+            <strong data-i18n="inputHeading">Input (original · drop a file here)</strong>
+            <div class="pane-tools">
+              <span id="inFileLabel" class="muted"></span>
+              <span id="inStats">0 lines</span>
+            </div>
+          </div>
+          <div class="drop-target" id="dropTarget">
+            <div class="drop-overlay" data-i18n="dropOverlay">Drop file here to load locally</div>
+            <textarea id="inputArea" spellcheck="false" data-i18n-placeholder="inputPlaceholder" placeholder="Paste your Cosmos Cloud JSON export, docker-compose.yml, .env, OPNsense config.xml, or HTTP trace here..."></textarea>
+          </div>
+        </div>
+
+        <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" title="Drag to resize panels"></div>
+
+        <div class="pane" id="rightPane">
+          <div class="pane-head">
+            <strong data-i18n="outputHeading">Output (sanitized &amp; ready to share)</strong>
+            <div class="pane-tools">
+              <label class="check hidden" id="diffFilterWrap">
+                <input type="checkbox" id="optDiffOnlyChanged">
+                <span data-i18n="diffOnlyChanged">Changed only</span>
+              </label>
+              <div class="segmented" role="tablist" aria-label="Output view mode">
+                <button type="button" id="btnViewPlain" class="active" role="tab" aria-selected="true" data-i18n="viewPlain">Plain</button>
+                <button type="button" id="btnViewHighlight" role="tab" aria-selected="false" data-i18n="viewHighlight">Highlight</button>
+                <button type="button" id="btnViewDiff" role="tab" aria-selected="false" data-i18n="viewDiff">Diff</button>
+              </div>
+              <span id="outStats">Not processed</span>
+            </div>
+          </div>
+          <textarea id="outputArea" spellcheck="false" readonly data-i18n-placeholder="outputPlaceholder" placeholder="Sanitized output will appear here..."></textarea>
+          <div id="highlightView" class="inspector-view hidden" aria-live="polite"></div>
+          <div id="diffView" class="inspector-view hidden" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="status-bar" id="statusBar" aria-live="polite">
+        <span class="pill" id="pillFormat">Format: —</span>
+        <span class="pill" id="pillCount">Redactions: 0</span>
+        <span class="pill" id="pillSuspicious">Review manually: 0</span>
+        <span class="pill hidden" id="pillSessionHidden">Hidden in session: 0</span>
+        <span class="muted" id="statusMsg">Paste your config or drop a file and click "Redact secrets" (Ctrl+Enter).</span>
+      </section>
+
+      <section class="audit">
+        <div class="card">
+          <h2>
+            <span><span data-i18n="auditTitle">Audit log of redacted fields</span> <span class="muted card-subtitle" data-i18n="auditSubtitle">(actual secret values are never displayed)</span></span>
+          </h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="auditColLocation">Location / Key</th>
+                  <th data-i18n="auditColRule">Rule applied</th>
+                  <th data-i18n="auditColDetail">Detail</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody">
+                <tr><td colspan="3" class="muted">No redaction has been run yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>
+            <span data-i18n="suspiciousTitle">Potential non-standard secrets (high entropy)</span>
+            <button class="small hidden" id="btnClearSessionTerms" type="button" data-i18n="btnClearSessionTerms">Clear session hides</button>
+          </h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="suspiciousColLocation">Location / Key</th>
+                  <th data-i18n="suspiciousColReason">Reason</th>
+                  <th data-i18n="suspiciousColAction">Action</th>
+                </tr>
+              </thead>
+              <tbody id="suspiciousBody">
+                <tr><td colspan="3" class="muted">No pending alerts.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <footer class="disclaimer" role="note">
+        <strong data-i18n="disclaimerStrong">Preventive tool only:</strong>
+        <span data-i18n="disclaimerBody">Heuristic redaction cannot guarantee 100% secret detection. Always review the highlighted output and audit tables before sharing, and rotate any credential that may have been exposed.</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Confirmation modal for large or binary files -->
+  <div id="fileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
+    <div class="modal">
+      <h3 id="modalHeading" data-i18n="modalTitle">Review file before loading</h3>
+      <div class="muted"><span data-i18n="modalFileLabel">File:</span> <strong id="modalFileName"></strong></div>
+      <ul id="modalWarnings"></ul>
+      <div class="modal-actions">
+        <button id="modalCancel" type="button" data-i18n="modalCancel">Cancel</button>
+        <button class="primary" id="modalConfirm" type="button" data-i18n="modalConfirm">Load anyway</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCRIPT_SLOT -->
+</body>
+</html>
