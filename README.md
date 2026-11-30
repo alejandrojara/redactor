@@ -1,7 +1,7 @@
 # Homelab Redactor
 
-[![CI](https://github.com/alejandrojara/redactor/actions/workflows/ci.yml/badge.svg)](https://github.com/alejandrojara/redactor/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/alejandrojara/redactor?label=release)](https://github.com/alejandrojara/redactor/releases/latest)
+[![CI](https://github.com/droscuro/redactor/actions/workflows/ci.yml/badge.svg)](https://github.com/droscuro/redactor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/droscuro/redactor?label=release)](https://github.com/droscuro/redactor/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 
@@ -50,16 +50,16 @@ services:
 
 ### Option 1: Standalone Offline HTML (Recommended)
 
-1. Download **`homelab-redactor.html`** (and optional `SHA256SUMS.txt`) from the [Latest Release](https://github.com/alejandrojara/redactor/releases/latest).
+1. Download **`homelab-redactor.html`** (and optional `SHA256SUMS.txt`) from the [Latest Release](https://github.com/droscuro/redactor/releases/latest).
 2. *(Optional)* Verify integrity locally:
    ```bash
    sha256sum -c SHA256SUMS.txt
    ```
 3. Open `homelab-redactor.html` directly in any modern browser (`file://`) — no web server, no installation, and no internet connection required.
 
-### Option 2: Self-Host / GitHub Pages
+### Option 2: Live Web / Self-Host (GitHub Pages)
 
-Build the strict-CSP static site (`npm run build:pages` → `dist/pages/`) or enable **Settings → Pages → Source: GitHub Actions** to deploy automatically via [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+Use the hosted strict-CSP build directly at **[redactor.droscu.ro](https://redactor.droscu.ro)**, or build the static site yourself (`npm run build:pages` → `dist/pages/`) / enable **Settings → Pages → Source: GitHub Actions** to deploy automatically via [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
 ### Verifiable Zero-Network Guarantee
 
