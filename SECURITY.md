@@ -15,7 +15,7 @@ Homelab Redactor is designed to sanitize sensitive infrastructure files **strict
 
 ### How to Verify Zero Network Activity
 
-1. Download `homelab-redactor.html` from the [GitHub Releases](https://github.com/alejandrojara/redactor/releases) page (optional: verify its hash against `SHA256SUMS.txt`).
+1. Download `homelab-redactor.html` from the [GitHub Releases](https://github.com/droscuro/redactor/releases) page (optional: verify its hash against `SHA256SUMS.txt`).
 2. Disconnect from the network or open browser DevTools → **Network**.
 3. Open `homelab-redactor.html` directly via `file://` and redact a sample file.
 4. Confirm **0 outbound requests** appear in the Network tab.
@@ -38,5 +38,5 @@ If you discover:
 please report it responsibly:
 
 1. **Do not include real credentials** in any issue or pull request — always replace them with synthetic values (RFC 2606 domains, RFC 3849 / RFC 5737 documentation IPs, and fake tokens).
-2. For security vulnerabilities (XSS, CSP bypass, persistence leaks), use [GitHub Private Vulnerability Reporting](https://github.com/alejandrojara/redactor/security/advisories/new) if enabled on the repository.
+2. For security vulnerabilities (XSS, CSP bypass, persistence leaks), use [GitHub Private Vulnerability Reporting](https://github.com/droscuro/redactor/security/advisories/new) if enabled on the repository.
 3. For detection misses / new rule requests, open a regular GitHub issue with an anonymized minimal reproduction fixture so it can be added permanently to `test/fixtures/`.
